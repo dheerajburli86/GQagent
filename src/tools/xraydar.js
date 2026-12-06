@@ -24,7 +24,7 @@ class XRayDarClient {
   }
 }
 
-const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief"];
+const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel"];
 
 const tool = (client) => ({
   name: "xraydar",
@@ -39,6 +39,10 @@ Actions:
 - screen {conditions?, scope?, sort?, limit?, columns?}: stocks matching ALL conditions (conditions may be empty for a pure ranking, e.g. scope {country} + sort {field: capUsd, dir: desc}). A condition is {field, op, value?, value2?}; op is one of > >= < <= between is "is not" in contains "is true" "is false" "is set". Money fields (capUsd) are in US dollars (10 billion = 10000000000). scope narrows by {country, region, classification, sector, industryGroup, cap, assetClass}. sort = {field, dir: "desc"|"asc"}. columns = extra field keys to return per row.
 - market {query}: index levels, breadth, regime and rotation. query: G (global), R:<region> or C:<country>, e.g. C:India, C:United States.
 - review {symbols? | watchlist?, question?}: which names in a list are rising, with evidence.
+- news_tv {region?, segment?, lang?, live_only?}: XRayDar's News TV page: ~85 TV broadcasters' official YouTube channels (CNBC-TV18, NDTV, ET Now, Zee Business, Aaj Tak, Republic, Bloomberg, CNBC, Fox Business, Sky, BBC, DW, Al Jazeera, CNA, NHK ...) and what each has LIVE now, with the live title. region = India, US, Europe & UK, Middle East & Africa, Asia Pacific, Americas, Global, or a country; segment = business, general, hindi, regional, world, tech; lang = English, Hindi, Marathi ...
+- news_search {query, region?, segment?, lang?, hours? (default 72), limit?}: search live titles and recent clips across those channels ("what did CNBC-TV18 say about RBI", "any clips on Adani today"). It matches video TITLES and YouTube DESCRIPTIONS only: nothing said on air is transcribed, so never claim to know what was said beyond the title / description.
+- news_channel {ref = channel key from news_tv, e.g. cnbctv18, ndtvprofitindia}: one channel's live video and its newest 15 clips.
+For news answers give channel, title and time, and end with the link (the dashboard "link", else "watch"). These are titles from broadcasters, not verified facts: say which channel said it.
 - signal_stats: back-test summary of the signals. brief {period: daily|weekly}: the market brief text.
 Always give the as-of date from the result. Do not quote a field you did not get back.
 LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, RSIACC, RSCMMA, RSCACC}; chart_read and market with link. Whenever an answer is about a particular instrument or chart, end it with a link as a markdown link, e.g. [Open RELIANCE chart](url); for a screen, link each listed name. A link must match its label: an "RSIMMA" link is links.RSIMMA (a #/screens/RSIMMA/ url), never links.chart (that is the plain Chart lab). The person is usually looking at a chart already (CONTEXT: page, symbol, view, tf): when they ask to change it (chart type, period, or another screen of the same instrument), call chart_link for that same instrument and give ONLY that one link; the dashboard applies it to the open chart. When the person asks to see or open a chart or a screen, call chart_link and give its url. Never write a dashboard URL yourself; use only urls the tool returned.`,
@@ -57,6 +61,7 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       columns: { type: "array", items: { type: "string" } },
       symbols: { type: "array", items: { type: "string" } }, watchlist: { type: "string" }, question: { type: "string" },
       period: { type: "string", enum: ["daily", "weekly"] },
+      region: { type: "string" }, segment: { type: "string" }, lang: { type: "string" }, live_only: { type: "boolean" }, hours: { type: "integer", minimum: 1, maximum: 720 },
     },
     required: ["action"],
   },
@@ -86,6 +91,12 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       case "market": return client.call("GET", `/api/market?scope=${enc(a.query || "G")}`);
       case "review": return client.call("POST", "/api/review", { body: { symbols: a.symbols, watchlist: a.watchlist, question: a.question }, telegramId: tg });
       case "signal_stats": return client.call("GET", "/api/signal-stats");
+      case "news_tv": return client.call("GET", `/api/newstv/overview?region=${enc(a.region || "")}&segment=${enc(a.segment || "")}&lang=${enc(a.lang || "")}&live=${a.live_only ? 1 : ""}`);
+      case "news_search": {
+        if (!(a.query || a.question)) return { error: "give query: the words to look for in news video titles" };
+        return client.call("GET", `/api/newstv/search?q=${enc(a.query || a.question)}&region=${enc(a.region || "")}&segment=${enc(a.segment || "")}&lang=${enc(a.lang || "")}&hours=${enc(a.hours || 72)}&limit=${enc(a.limit || 20)}`);
+      }
+      case "news_channel": return client.call("GET", `/api/newstv/channel?key=${enc(a.ref || a.query || "")}`);
       case "brief": return client.call("GET", `/api/brief?period=${enc(a.period || "daily")}`);
       default: return { error: `unknown action; use one of ${ACTIONS.join(", ")}` };
     }
