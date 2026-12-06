@@ -195,7 +195,7 @@ test("dashboard guest (no login): reads every project except BusyBee, read-only,
   assert.equal(out.answer.trim().split("\n")[0], "ok");
   assert.match(got.system, /without signing in/);
   assert.match(got.system, /Projects selected for this conversation[\s\S]*heatmap-dashboard/);
-  assert.match(got.system, /No, we don.t have market caps for Indian stocks/);
+  assert.match(got.system, /Indian market caps: we HAVE them/);
   assert.match(got.system, /BusyBee is closed/);
   const names = (got.tools || []).map((t) => t.name);
   assert.ok(!names.some((n) => /busybee|^propose_|_write$|^db_write|schedule_task|edit_watchlist/i.test(n)), `guest tools: ${names.join(",")}`);
@@ -206,12 +206,14 @@ test("dashboard guest (no login): reads every project except BusyBee, read-only,
 });
 
 
-test("Indian market caps: every channel is told the team does not have them and not to quote market_cap_inr", () => {
+test("Indian market caps: every channel knows we have them (rupees) and where the stocks without one are listed", () => {
   const { buildSystemPrompt } = require("../src/prompt");
   for (const opts of [{ telegram: true }, { channel: "dashboard" }, { scheduled: true }]) {
     const p = buildSystemPrompt({ user: { label: "x" }, selected: [], ...opts });
-    assert.match(p, /No, we don't have market caps for Indian stocks/);
-    assert.match(p, /Do not quote, count or describe the instruments\.market_cap_inr/);
+    assert.match(p, /Indian market caps: we HAVE them/);
+    assert.match(p, /action=cap_gaps/);
+    assert.match(p, /"is not set"/);
+    assert.doesNotMatch(p, /don't have market caps for Indian stocks/);
   }
 });
 

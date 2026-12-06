@@ -24,7 +24,7 @@ class XRayDarClient {
   }
 }
 
-const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel"];
+const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps"];
 
 const tool = (client) => ({
   name: "xraydar",
@@ -36,13 +36,14 @@ Actions:
 - chart_read {ref, tfs?}: a plain-language chart read for timeframes, e.g. "D,W".
 - chart_link {ref, screen?, tf?, tf2?, bench?, country?, style?}: a link that opens one chart on the dashboard exactly as asked. style = chart type in the Chart lab (candles, ha = Heikin-Ashi, line, bar, renko, kagi, pnf, tpo). screen = chart (Chart lab, the default), stock (the stock page) or RSIMMA / RSIACC / RSCMMA / RSCACC; tf = period (D, W, M, Q, H, N, Y, or e.g. 2M); on the RSI/RSC screens tf is the left window and tf2 the right; bench = what an RSC screen compares against (a stock, an index such as "Nifty 50" or "S&P 500", or a house index key such as CW|USD|G); country picks between same-symbol listings. Returns {url}; if it returns candidates, ask which one.
 - compare {a, b}: two instruments side by side.
-- screen {conditions?, scope?, sort?, limit?, columns?}: stocks matching ALL conditions (conditions may be empty for a pure ranking, e.g. scope {country} + sort {field: capUsd, dir: desc}). A condition is {field, op, value?, value2?}; op is one of > >= < <= between is "is not" in contains "is true" "is false" "is set". Money fields (capUsd) are in US dollars (10 billion = 10000000000). scope narrows by {country, region, classification, sector, industryGroup, cap, assetClass}. sort = {field, dir: "desc"|"asc"}. columns = extra field keys to return per row.
+- screen {conditions?, scope?, sort?, limit?, columns?}: stocks matching ALL conditions (conditions may be empty for a pure ranking, e.g. scope {country} + sort {field: capUsd, dir: desc}). A condition is {field, op, value?, value2?}; op is one of > >= < <= between is "is not" in contains "is true" "is false" "is set" "is not set" ("is not set" = the value is missing, e.g. capUsd for stocks with no market cap). Money fields (capUsd) are in US dollars (10 billion = 10000000000). scope narrows by {country, region, classification, sector, industryGroup, cap, assetClass}. sort = {field, dir: "desc"|"asc"}. columns = extra field keys to return per row.
 - market {query}: index levels, breadth, regime and rotation. query: G (global), R:<region> or C:<country>, e.g. C:India, C:United States.
 - review {symbols? | watchlist?, question?}: which names in a list are rising, with evidence.
 - news_tv {region?, segment?, lang?, live_only?}: XRayDar's News TV page: ~85 TV broadcasters' official YouTube channels (CNBC-TV18, NDTV, ET Now, Zee Business, Aaj Tak, Republic, Bloomberg, CNBC, Fox Business, Sky, BBC, DW, Al Jazeera, CNA, NHK ...) and what each has LIVE now, with the live title. region = India, US, Europe & UK, Middle East & Africa, Asia Pacific, Americas, Global, or a country; segment = business, general, hindi, regional, world, tech; lang = English, Hindi, Marathi ...
 - news_search {query, region?, segment?, lang?, hours? (default 72), limit?}: search live titles and recent clips across those channels ("what did CNBC-TV18 say about RBI", "any clips on Adani today"). It matches video TITLES and YouTube DESCRIPTIONS only: nothing said on air is transcribed, so never claim to know what was said beyond the title / description.
 - news_channel {ref = channel key from news_tv, e.g. cnbctv18, ndtvprofitindia}: one channel's live video and its newest 15 clips.
 liveStatus "unknown" means YouTube did not let the server check just now: say the live status could not be checked (the dashboard link still plays the live stream), never that the channel is off air. For news answers give channel, title and time, and end with the link (the dashboard "link", else "watch"). These are titles from broadcasters, not verified facts: say which channel said it.
+- cap_gaps {country? (default India), query?}: every active stock of a country WITHOUT a market cap, with the reason for each (no CMIE Prowess share count, price mismatch, stale price, unverified company link, ...), counts by reason, and links. In a screen, the condition {field: "capUsd", op: "is not set"} selects stocks with no cap.
 - signal_stats: back-test summary of the signals. brief {period: daily|weekly}: the market brief text.
 Always give the as-of date from the result. Do not quote a field you did not get back.
 LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, RSIACC, RSCMMA, RSCACC}; chart_read and market with link. Whenever an answer is about a particular instrument or chart, end it with a link as a markdown link, e.g. [Open RELIANCE chart](url); for a screen, link each listed name. A link must match its label: an "RSIMMA" link is links.RSIMMA (a #/screens/RSIMMA/ url), never links.chart (that is the plain Chart lab). The person is usually looking at a chart already (CONTEXT: page, symbol, view, tf): when they ask to change it (chart type, period, or another screen of the same instrument), call chart_link for that same instrument and give ONLY that one link; the dashboard applies it to the open chart. When the person asks to see or open a chart or a screen, call chart_link and give its url. Never write a dashboard URL yourself; use only urls the tool returned.`,
@@ -97,6 +98,7 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
         return client.call("GET", `/api/newstv/search?q=${enc(a.query || a.question)}&region=${enc(a.region || "")}&segment=${enc(a.segment || "")}&lang=${enc(a.lang || "")}&hours=${enc(a.hours || 72)}&limit=${enc(a.limit || 20)}`);
       }
       case "news_channel": return client.call("GET", `/api/newstv/channel?key=${enc(a.ref || a.query || "")}`);
+      case "cap_gaps": return client.call("GET", `/api/cap-gaps?country=${enc(a.country || (a.scope && a.scope.country) || "India")}&q=${enc(a.query || a.ref || "")}`);
       case "brief": return client.call("GET", `/api/brief?period=${enc(a.period || "daily")}`);
       default: return { error: `unknown action; use one of ${ACTIONS.join(", ")}` };
     }
