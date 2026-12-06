@@ -735,7 +735,14 @@ class Bot {
     const where = context && typeof context === "object"
       ? [context.page && `page "${String(context.page).slice(0, 60)}"`, (context.symbol || context.name) && `instrument ${[context.symbol, context.name].filter(Boolean).join(" · ").slice(0, 120)}${context.country ? ` (${context.country})` : ""}`, context.tf && `timeframe ${String(context.tf).slice(0, 10)}`, context.view && `chart type ${String(context.view).slice(0, 30)}`, context.mode && `screen ${String(context.mode).slice(0, 10)}`, (context.left || context.right) && `periods ${[context.left, context.right].filter(Boolean).join(" | ").slice(0, 12)}`, context.instrumentId && `instrument id ${String(context.instrumentId).slice(0, 40)}`].filter(Boolean).join(", ")
       : "";
-    const message = where ? `${text}\n\n(Asked on the GQ XRayDar dashboard; on screen: ${where}. Use this only if the question refers to it, e.g. "this stock" or "change this chart"; to change the open chart, call xraydar chart_link for that same instrument and give only that link.)` : text;
+    // News TV: the person is watching a broadcast and wants to discuss it. The agent cannot hear it (nothing is transcribed):
+    // it has the channel, the title and YouTube's description, and must say so rather than imply it heard the broadcast.
+    const nv = context && typeof context === "object" && context.news && typeof context.news === "object" ? context.news : null;
+    const clip = (v, n) => String(v ?? "").replace(/\s+/g, " ").slice(0, n);
+    const newsNote = nv && nv.channel
+      ? `\n\n(The person is on the News TV page of the GQ XRayDar dashboard, watching ${clip(nv.channel, 80)}${nv.live ? " LIVE" : ""}${nv.title ? `, "${clip(nv.title, 200)}"` : ""}${nv.published ? ` (published ${clip(nv.published, 40)})` : ""}${nv.channelKey ? `; channel key ${clip(nv.channelKey, 40)}` : ""}${nv.videoId ? `; video id ${clip(nv.videoId, 20)}` : ""}. "this", "the anchor", "they" and "this channel" mean that broadcast. You cannot hear it: nothing said on air is transcribed, you only have its title and description. First call xraydar action=news_channel ref=<that channel key> to read the title and description of what is on and what was shown recently; then use web search / web_research for the facts of the story (what happened, numbers, background) and for what other outlets report. Say plainly that you are going by the title, description and the web, not by what was said on air, and never invent a quote or claim the broadcaster said something. For any stock, index or number named, check XRayDar. Never give buy, sell or hold advice.)`
+      : "";
+    const message = (where ? `${text}\n\n(Asked on the GQ XRayDar dashboard; on screen: ${where}. Use this only if the question refers to it, e.g. "this stock" or "change this chart"; to change the open chart, call xraydar chart_link for that same instrument and give only that link.)` : text) + newsNote;
     try {
       await marketCalendar.load(this.snapshots);
       const out = await runWithEngines({
