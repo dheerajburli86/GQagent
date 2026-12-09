@@ -1,4 +1,6 @@
 "use strict";
+const { isOutside, stripGlocom, stripGlocomText } = require("./audience");
+const stripToolContent = (c) => { if (typeof c !== "string") return c; try { return JSON.stringify(stripGlocom(JSON.parse(c))); } catch { return stripGlocomText(c); } };
 const { BudgetError, HttpError } = require("./errors");
 
 const MAX_RESULT_CHARS = 12000;
@@ -70,7 +72,8 @@ async function runAgent({ provider, tools, system, history, message, ctx, maxSte
       }
       const r = await runTool(tool, call.args, ctx);
       steps.push({ tool: call.name, ok: r.ok, ms: r.ms });
-      messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: r.content });
+      // an outside member: no tool result may carry GLOCOM / LOCOM into the answer (src/audience.js)
+      messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: isOutside(ctx.audience) ? stripToolContent(r.content) : r.content });
     }
   }
   return { answer: "I ran out of steps before finishing. Ask me a narrower question and I will continue.", steps, usage, messages };

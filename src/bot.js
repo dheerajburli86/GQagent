@@ -1,4 +1,5 @@
 "use strict";
+const { stripAnswer } = require("./audience");
 const marketCalendar = require("./marketCalendar");
 // The Telegram front end: who may ask, how a message becomes a question, the
 // commands, the project picker, attachments, and the answer.
@@ -594,7 +595,7 @@ class Bot {
     let selected = projects || this.selectionOf(chatId);
     // Per-person access (Shankar Sir): a Telegram account linked to an XRayDar account gets exactly what an admin
     // switched on there. Not linked = the team's rules, as before. Admins in this bot are never limited.
-    let allow = null;
+    let allow = null, outside = false;
     if (!scheduled && !access.admin && m.from && this.xraydar?.ready) {
       try {
         const a = await this.xraydar.call("GET", "/api/agent/access", { telegramId: String(m.from.id) });
@@ -602,6 +603,7 @@ class Bot {
           if (!a.access?.enabled || !(a.access.sources || []).length) return this.reply(m, "The GQ Agent is not switched on for your account yet. Ask an admin to enable it in XRayDar.");
           allow = new Set(a.access.sources.map(String));
           selected = selected.filter((id) => allow.has(id));
+          outside = a.audience !== "inhouse"; // a linked outside member: no GLOCOM / LOCOM (src/audience.js)
         }
       } catch (e) { this.log(`[access] could not read XRayDar access for ${m.from.id}: ${e.message}`); }
     }
@@ -623,6 +625,7 @@ class Bot {
     if (allow && !allow.has("busybee")) member = null; // BusyBee identity only when BusyBee is switched on
     const busybeeApi = this.cfg.busybeeAppUrl && this.cfg.busybeeAgentSecret ? { url: this.cfg.busybeeAppUrl, secret: this.cfg.busybeeAgentSecret } : null;
     const ctx = {
+      audience: outside ? "outside" : "inhouse",
       projectDbs: this.projectDbs, member, openData: this.cfg.projectDataAccess === "everyone", busybeeApi,
       eti: this.eti, etiWrite: !scheduled,
       pending: scheduled ? null : this.pending, changeQueue: [],
@@ -640,13 +643,13 @@ class Bot {
       const out = await runWithEngines({
         mode: engine, engines: this.engines, researchTool: this.researchTool,
         buildTools: (research) => buildTools({ selected, user: { isAdmin: !!access.admin }, attached, liveOn: this.liveOn, researchTool: research, taskTools: !!ctx.task, projectDbs: this.projectDbs, busybeeActions: !!busybeeApi, writeActions: !scheduled, eti: this.eti, xraydar: this.xraydar, allow }),
-        buildSystem: (toolNames) => buildSystemPrompt({ user: { label: userLabel }, member, selected, attached, toolNames, telegram: true, allow }),
+        buildSystem: (toolNames) => buildSystemPrompt({ user: { label: userLabel }, member, selected, attached, toolNames, telegram: true, allow, outside }),
         ctx, history: hist, message: text,
         maxSteps: this.cfg.maxSteps, deadline: started + this.cfg.requestDeadlineMs,
         checkBudget: () => this.store.check(userId, this.cfg, this.now()),
       });
-      const answer = withProjectsFooter(out.answer, ctx.projectsUsed, selected);
-      if (!sysMode) this.remember(chatId, text + (attached.length ? `\n[attached: ${attached.map((d) => d.name).join(", ")}]` : ""), out.answer);
+      const answer = withProjectsFooter(outside ? stripAnswer(out.answer) : out.answer, ctx.projectsUsed, selected);
+      if (!sysMode) this.remember(chatId, text + (attached.length ? `\n[attached: ${attached.map((d) => d.name).join(", ")}]` : ""), outside ? stripAnswer(out.answer) : out.answer);
       for (const html of toTelegramMessages(answer)) {
         await this.tg.sendMessage(chatId, html, { reply_to_message_id: m.message_id }).catch(async () => this.tg.sendPlain(chatId, html.replace(/<[^>]+>/g, "")));
       }
@@ -719,7 +722,10 @@ class Bot {
     const selected = guest ? IDS.filter((id) => id !== "busybee") : allow ? IDS.filter((id) => allow.has(id)) : [...IDS];
     const busybeeApi = this.cfg.busybeeAppUrl && this.cfg.busybeeAgentSecret && member?.userId && tgId ? { url: this.cfg.busybeeAppUrl, secret: this.cfg.busybeeAgentSecret } : null;
     const started = Date.now();
+    // GLOCOM / LOCOM for in-house members only (src/audience.js); a guest is a public visitor
+    const outside = guest || user.audience !== "inhouse";
     const ctx = {
+      audience: outside ? "outside" : "inhouse",
       projectDbs: this.projectDbs, member, openData: true, busybeeApi,
       eti: this.eti, etiWrite: false,
       pending: null, changeQueue: [], // no Confirm button on the dashboard: no proposed data changes there
@@ -748,12 +754,12 @@ class Bot {
       const out = await runWithEngines({
         mode: "default", engines: this.engines, researchTool: this.researchTool,
         buildTools: (research) => buildTools({ selected, user: { isAdmin: !!admin }, attached: [], liveOn: this.liveOn, researchTool: research, taskTools: !!ctx.task, projectDbs: this.projectDbs, busybeeActions: !!busybeeApi, writeActions: false, eti: this.eti, xraydar: this.xraydar, xraydarAlways: true, allow }),
-        buildSystem: (toolNames) => buildSystemPrompt({ user: { label: userLabel }, member, selected: allow ? selected.filter((id) => allow.has(id)) : selected, attached: [], toolNames, channel: "dashboard", guest, allow }),
+        buildSystem: (toolNames) => buildSystemPrompt({ user: { label: userLabel }, member, selected: allow ? selected.filter((id) => allow.has(id)) : selected, attached: [], toolNames, channel: "dashboard", guest, allow, outside }),
         ctx, history: Array.isArray(history) ? history.slice(-12) : [], message,
         maxSteps: this.cfg.maxSteps, deadline: started + this.cfg.webDeadlineMs,
         checkBudget: () => this.store.check(key, this.cfg, this.now()),
       });
-      const answer = withProjectsFooter(out.answer, ctx.projectsUsed, selected);
+      const answer = withProjectsFooter(outside ? stripAnswer(out.answer) : out.answer, ctx.projectsUsed, selected);
       this.log(`[answer] user=${key} via=dashboard projects=${[...ctx.projectsUsed].join(",") || "-"} steps=${out.steps.length} ms=${Date.now() - started}`);
       const model = this.engines.grok.lastModel || this.engines.grok.model;
       return { answer, model, ms: Date.now() - started, steps: out.steps.length };

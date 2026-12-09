@@ -1,4 +1,7 @@
 "use strict";
+const { isOutside, stripGlocom } = require("../audience");
+/** The same client, with every call made on behalf of this asker (outside members get no GLOCOM / LOCOM). */
+const withAudience = (c, audience) => ({ call: (m, p, o = {}) => c.call(m, p, { ...o, audience }) });
 // GQ XRayDar (the technical-analysis app): its calculations through its own
 // server API, so every number the agent quotes is the number the app shows.
 // Read-only. The server checks x-ta-secret; x-telegram-user lets "my
@@ -13,20 +16,23 @@ class XRayDarClient {
   }
   get ready() { return !!(this.url && this.secret); }
 
-  async call(method, path, { body, telegramId } = {}) {
+  async call(method, path, { body, telegramId, audience } = {}) {
     const headers = { "x-ta-secret": this.secret, accept: "application/json" };
+    // an outside member: XRayDar leaves GLOCOM / LOCOM out of the answer (src/audience.js)
+    const outside = isOutside(audience);
+    if (outside) headers["x-xraydar-audience"] = "outside";
     if (body) headers["content-type"] = "application/json";
     if (telegramId && /^\d{1,20}$/.test(String(telegramId))) headers["x-telegram-user"] = String(telegramId);
     const r = await this.fetch(`${this.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(this.timeoutMs) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { error: j.error || `XRayDar answered HTTP ${r.status}` };
-    return j;
+    return outside ? stripGlocom(j) : j;
   }
 }
 
 const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps"];
 
-const tool = (client) => ({
+const tool = (baseClient) => ({
   name: "xraydar",
   description: `GQ XRayDar, the team's technical-analysis app: its own stored calculations for stocks, ETFs and indices in India, the US and ~39 other countries. Use it for any technical question (MMA / moving-average alignment, RSI, MACD, KST, ROC, ADX, Bollinger and other indicators, trends, stages, breakouts, chart patterns, relative strength / RSC, GLOCOM / LOCOM bands, Weight Watcher, setup score, IMB / ETI characteristics, market breadth and regime) and for stock lists filtered on those values.
 Actions:
@@ -68,6 +74,7 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
   },
   async run(a = {}, ctx = {}) {
     if (ctx.projectsUsed) ctx.projectsUsed.add("gq-xraydar");
+    const client = withAudience(baseClient, ctx.audience);
     const tg = ctx.member && ctx.member.telegramId;
     const enc = encodeURIComponent;
     switch (a.action) {
