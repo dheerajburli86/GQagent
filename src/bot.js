@@ -1,5 +1,5 @@
 "use strict";
-const { stripAnswer } = require("./audience");
+const { stripAnswer, isOutside } = require("./audience");
 const marketCalendar = require("./marketCalendar");
 // The Telegram front end: who may ask, how a message becomes a question, the
 // commands, the project picker, attachments, and the answer.
@@ -603,7 +603,7 @@ class Bot {
           if (!a.access?.enabled || !(a.access.sources || []).length) return this.reply(m, "The GQ Agent is not switched on for your account yet. Ask an admin to enable it in XRayDar.");
           allow = new Set(a.access.sources.map(String));
           selected = selected.filter((id) => allow.has(id));
-          outside = a.audience !== "inhouse"; // a linked outside member: no GLOCOM / LOCOM (src/audience.js)
+          outside = isOutside(a.audience); // a linked outside member: no GLOCOM / LOCOM (src/audience.js)
         }
       } catch (e) { this.log(`[access] could not read XRayDar access for ${m.from.id}: ${e.message}`); }
     }
@@ -723,7 +723,8 @@ class Bot {
     const busybeeApi = this.cfg.busybeeAppUrl && this.cfg.busybeeAgentSecret && member?.userId && tgId ? { url: this.cfg.busybeeAppUrl, secret: this.cfg.busybeeAgentSecret } : null;
     const started = Date.now();
     // GLOCOM / LOCOM for in-house members only (src/audience.js); a guest is a public visitor
-    const outside = guest || user.audience !== "inhouse";
+    // an older XRayDar server sends no audience: then the person is treated as before (in-house); a new one always sends it
+    const outside = guest || isOutside(user.audience);
     const ctx = {
       audience: outside ? "outside" : "inhouse",
       projectDbs: this.projectDbs, member, openData: true, busybeeApi,
