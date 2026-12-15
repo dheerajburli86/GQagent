@@ -377,10 +377,12 @@ test("bot: a PDF sent in Telegram is read by the agent; unsupported files are re
   assert.match(w.sent.at(-1).text, /bigger than 10 MB/);
 });
 
-test("bot: photos get a clear explanation instead of silence", async () => {
-  const w = world();
-  await w.bot.handle({ update_id: 23, message: msg({ text: "", photo: [{ file_id: "p" }] }) });
-  assert.match(w.sent.at(-1).text, /can't read photos/);
+test("bot: a photo (screenshot) is attached for XRayDar's importer, its bytes kept off the prompt", async () => {
+  const w = world({ files: { p2: Buffer.from("JPEGDATA") }, modelReply: () => ({ text: "Looks like holdings.", toolCalls: [], usage: { in: 1, out: 1 } }) });
+  await w.bot.handle({ update_id: 23, message: msg({ text: "add these to my portfolio", photo: [{ file_id: "p1" }, { file_id: "p2", file_size: 8 }] }) });
+  assert.match(w.prompts[0].system, /screenshot_/);
+  assert.ok(!w.prompts[0].system.includes(Buffer.from("JPEGDATA").toString("base64")));
+  assert.match(w.sent.at(-1).text, /holdings/);
 });
 
 test("bot: an over-budget person gets the allowance message and the model is never called", async () => {

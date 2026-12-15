@@ -124,8 +124,9 @@ class Bot {
       if (mention) text = text.replace(new RegExp(`@${this.me.username}\\b`, "ig"), "").trim();
     }
 
-    const attachments = m.document ? [m.document] : [];
-    if (m.photo && !text) return this.reply(m, "I can't read photos yet. If it's a document, send it as a file instead (📎 → File): PDF, Excel, Word, PowerPoint or CSV.");
+    // a photo (a screenshot of a portfolio or a watchlist) comes as sizes: take the largest
+    const photo = Array.isArray(m.photo) && m.photo.length ? m.photo[m.photo.length - 1] : null;
+    const attachments = m.document ? [m.document] : photo ? [{ file_id: photo.file_id, file_size: photo.file_size, file_name: `screenshot_${m.message_id || Date.now()}.jpg`, mime_type: "image/jpeg" }] : [];
 
     const menu = Object.entries(MENU).find(([, label]) => label === text);
     if (menu) return this.menuAction(m, menu[0], access);
@@ -555,10 +556,27 @@ class Bot {
     const out = [];
     for (const d of list) {
       const name = String(d.file_name || "file").replace(/[\\/\x00-\x1f]/g, "_").slice(0, 120);
+      const isImage = /^image\//.test(d.mime_type || "") || /\.(png|jpe?g|webp)$/i.test(name);
+      const isEml = /\.eml$/i.test(name) || d.mime_type === "message/rfc822";
+      if (isImage || isEml) {
+        // no text to extract here: XRayDar's import reader reads screenshots and emails (xraydar import_portfolio / import_watchlist)
+        if (d.file_size && d.file_size > MAX_FILE_BYTES) throw new HttpError(413, `"${name}" is bigger than 10 MB.`);
+        const buf = await this.tg.download(d.file_id, MAX_FILE_BYTES);
+        const doc = { name, kind: isImage ? "image" : "email", chars: 0, text: `(${isImage ? "A picture / screenshot" : "An email"} was attached: ${name}. Its content is not readable as text here. If it holds trades, holdings or a list of stocks, call xraydar with action import_portfolio or import_watchlist and attachment "${name}": XRayDar reads it and returns a preview.)` };
+        doc.note = doc.text.slice(1, -1);
+        Object.defineProperty(doc, "raw", { value: { name, mime: d.mime_type || (isImage ? "image/jpeg" : "message/rfc822"), data: buf.toString("base64") }, enumerable: false, configurable: true });
+        out.push(doc);
+        continue;
+      }
       if (!kindOf(name, d.mime_type)) throw new HttpError(400, `I can't read "${name}". Send it as PDF, Excel (.xlsx), Word (.docx), PowerPoint (.pptx), CSV or a text file. Old .xls/.doc/.ppt files: open them and save in the new format first.`);
       if (d.file_size && d.file_size > MAX_FILE_BYTES) throw new HttpError(413, `"${name}" is bigger than 10 MB. Please send a smaller file, or split it.`);
       const buf = await this.tg.download(d.file_id, MAX_FILE_BYTES);
-      try { out.push(...await extractAll({ name, mime: d.mime_type || "", buf })); }
+      try {
+        const docs = await extractAll({ name, mime: d.mime_type || "", buf });
+        // the original bytes stay with the file (not shown to the model) so XRayDar's importer can read the real file
+        for (const x of docs) Object.defineProperty(x, "raw", { value: { name, mime: d.mime_type || "", data: buf.toString("base64") }, enumerable: false, configurable: true });
+        out.push(...docs);
+      }
       catch (e) { throw new HttpError(400, String(e.message || e).slice(0, 300)); }
     }
     return out;

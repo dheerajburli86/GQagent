@@ -16,21 +16,21 @@ class XRayDarClient {
   }
   get ready() { return !!(this.url && this.secret); }
 
-  async call(method, path, { body, telegramId, audience } = {}) {
+  async call(method, path, { body, telegramId, audience, timeoutMs } = {}) {
     const headers = { "x-ta-secret": this.secret, accept: "application/json" };
     // an outside member: XRayDar leaves GLOCOM / LOCOM out of the answer (src/audience.js)
     const outside = isOutside(audience);
     if (outside) headers["x-xraydar-audience"] = "outside";
     if (body) headers["content-type"] = "application/json";
     if (telegramId && /^\d{1,20}$/.test(String(telegramId))) headers["x-telegram-user"] = String(telegramId);
-    const r = await this.fetch(`${this.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(this.timeoutMs) });
+    const r = await this.fetch(`${this.url}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs || this.timeoutMs) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { error: j.error || `XRayDar answered HTTP ${r.status}` };
     return outside ? stripGlocom(j) : j;
   }
 }
 
-const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps"];
+const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps", "import_portfolio", "import_watchlist"];
 
 const tool = (baseClient) => ({
   name: "xraydar",
@@ -50,6 +50,9 @@ Actions:
 - news_channel {ref = channel key from news_tv, e.g. cnbctv18, ndtvprofitindia}: one channel's live video and its newest 15 clips.
 liveStatus "unknown" means YouTube did not let the server check just now: say the live status could not be checked (the dashboard link still plays the live stream), never that the channel is off air. For news answers give channel, title and time, and end with the link (the dashboard "link", else "watch"). These are titles from broadcasters, not verified facts: say which channel said it.
 - cap_gaps {country? (default India), query?}: every active stock of a country WITHOUT a market cap, with the reason for each (no CMIE Prowess share count, price mismatch, stale price, unverified company link, ...), counts by reason, and links. In a screen, the condition {field: "capUsd", op: "is not set"} selects stocks with no cap.
+- import_portfolio {portfolio, attachment? | rows? | text?, date?, apply?}: add trades to the person's own XRayDar portfolio (Your Portfolio Manager). attachment = the name of a file they sent (CSV, Excel, PDF contract note, screenshot, email): XRayDar reads it itself, including pictures. rows = trades you already have as [{date YYYY-MM-DD, type buy|sell|div, symbol, isin?, exchange?, qty, price, fees?}]. date = trade date for files that have none (e.g. a holdings screenshot). The FIRST call is always a preview (apply omitted): show the person the trades found, the ones not found and the duplicates left out, and ask them to confirm. Only after they say yes, call again with apply: true. A new portfolio name creates that portfolio. Trades already in the portfolio are skipped, never doubled.
+- import_watchlist {watchlist, attachment? | symbols? | text?, apply?}: add stocks to the person's watchlist the same way (preview first, apply: true after they confirm). A new name creates the list.
+Imports need the person's Telegram linked to their XRayDar account; if XRayDar says it is not linked, tell them how (Alerts → Telegram in XRayDar).
 - signal_stats: back-test summary of the signals. brief {period: daily|weekly}: the market brief text.
 Always give the as-of date from the result. Do not quote a field you did not get back.
 LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, RSIACC, RSCMMA, RSCACC}; chart_read and market with link. Whenever an answer is about a particular instrument or chart, end it with a link as a markdown link, e.g. [Open RELIANCE chart](url); for a screen, link each listed name. A link must match its label: an "RSIMMA" link is links.RSIMMA (a #/screens/RSIMMA/ url), never links.chart (that is the plain Chart lab). The person is usually looking at a chart already (CONTEXT: page, symbol, view, tf): when they ask to change it (chart type, period, or another screen of the same instrument), call chart_link for that same instrument and give ONLY that one link; the dashboard applies it to the open chart. When the person asks to see or open a chart or a screen, call chart_link and give its url. Never write a dashboard URL yourself; use only urls the tool returned.`,
@@ -68,6 +71,8 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       columns: { type: "array", items: { type: "string" } },
       symbols: { type: "array", items: { type: "string" } }, watchlist: { type: "string" }, question: { type: "string" },
       period: { type: "string", enum: ["daily", "weekly"] },
+      portfolio: { type: "string" }, attachment: { type: "string" }, date: { type: "string" }, apply: { type: "boolean" },
+      rows: { type: "array", items: { type: "object", properties: { date: { type: "string" }, type: { type: "string" }, symbol: { type: "string" }, isin: { type: "string" }, exchange: { type: "string" }, qty: { type: "number" }, price: { type: "number" }, fees: { type: "number" } } } },
       region: { type: "string" }, segment: { type: "string" }, lang: { type: "string" }, live_only: { type: "boolean" }, hours: { type: "integer", minimum: 1, maximum: 720 },
     },
     required: ["action"],
@@ -107,6 +112,25 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       case "news_channel": return client.call("GET", `/api/newstv/channel?key=${enc(a.ref || a.query || "")}`);
       case "cap_gaps": return client.call("GET", `/api/cap-gaps?country=${enc(a.country || (a.scope && a.scope.country) || "India")}&q=${enc(a.query || a.ref || "")}`);
       case "brief": return client.call("GET", `/api/brief?period=${enc(a.period || "daily")}`);
+      case "import_portfolio":
+      case "import_watchlist": {
+        const who = tg || (ctx.user && /^\d{1,20}$/.test(String(ctx.user.id)) ? String(ctx.user.id) : null);
+        if (!who) return { error: "imports go into the asker's own XRayDar account: this chat has no linked Telegram user" };
+        const body = { apply: a.apply === true, ...(a.date ? { date: a.date } : {}) };
+        if (a.action === "import_portfolio") { body.portfolio = a.portfolio || a.query || ""; if (Array.isArray(a.rows) && a.rows.length) body.rows = a.rows; }
+        else { body.watchlist = a.watchlist || a.query || ""; if (Array.isArray(a.symbols) && a.symbols.length) body.symbols = a.symbols; }
+        if (a.text) body.text = String(a.text);
+        if (a.attachment) {
+          const list = ctx.attachments || [];
+          const n = String(a.attachment).toLowerCase();
+          const d = list.find((x) => x.name.toLowerCase() === n) || list.find((x) => x.name.toLowerCase().startsWith(n));
+          if (!d) return { error: `no attachment named "${a.attachment}". Attached: ${list.map((x) => x.name).join(", ") || "none"}` };
+          if (d.raw) body.file = { name: d.raw.name, type: d.raw.mime, data: d.raw.data };
+          else body.text = d.text;
+        }
+        if (!body.file && !body.text && !body.rows && !body.symbols) return { error: "give attachment, rows, symbols or text" };
+        return client.call("POST", `/api/import/${a.action === "import_portfolio" ? "portfolio" : "watchlist"}`, { body, telegramId: who, timeoutMs: 150000 });
+      }
       default: return { error: `unknown action; use one of ${ACTIONS.join(", ")}` };
     }
   },
