@@ -30,7 +30,7 @@ class XRayDarClient {
   }
 }
 
-const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps", "import_portfolio", "import_watchlist"];
+const ACTIONS = ["fields", "resolve", "stock", "chart_read", "chart_link", "compare", "screen", "market", "review", "signal_stats", "brief", "news_tv", "news_search", "news_channel", "cap_gaps", "import_portfolio", "import_watchlist", "financials", "compare_many", "ask_filings"];
 
 const tool = (baseClient) => ({
   name: "xraydar",
@@ -53,6 +53,9 @@ liveStatus "unknown" means YouTube did not let the server check just now: say th
 - import_portfolio {portfolio, attachment? | rows? | text?, date?, apply?}: add trades to the person's own XRayDar portfolio (Your Portfolio Manager). attachment = the name of a file they sent (CSV, Excel, PDF contract note, screenshot, email): XRayDar reads it itself, including pictures. rows = trades you already have as [{date YYYY-MM-DD, type buy|sell|div, symbol, isin?, exchange?, qty, price, fees?}]. date = trade date for files that have none (e.g. a holdings screenshot). The FIRST call is always a preview (apply omitted): show the person the trades found, the ones not found and the duplicates left out, and ask them to confirm. Only after they say yes, call again with apply: true. A new portfolio name creates that portfolio. Trades already in the portfolio are skipped, never doubled.
 - import_watchlist {watchlist, attachment? | symbols? | text?, apply?}: add stocks to the person's watchlist the same way (preview first, apply: true after they confirm). A new name creates the list.
 Imports need the person's Telegram linked to their XRayDar account; if XRayDar says it is not linked, tell them how (Alerts → Telegram in XRayDar).
+- financials {ref, statement: income|balance|cash, period: year|quarter, limit}: the last years or quarters of a statement. Show it as a table and keep the stated unit.
+- compare_many {symbols: 2 to 8}: the same stored figures side by side. Show as a table.
+- ask_filings {ref, question}: India only; answers from call transcripts and investor presentations, with quotes and page numbers. Give the quotes and the document link; never add to them.
 - signal_stats: back-test summary of the signals. brief {period: daily|weekly}: the market brief text.
 Always give the as-of date from the result. Do not quote a field you did not get back.
 LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, RSIACC, RSCMMA, RSCACC}; chart_read and market with link. Whenever an answer is about a particular instrument or chart, end it with a link as a markdown link, e.g. [Open RELIANCE chart](url); for a screen, link each listed name. A link must match its label: an "RSIMMA" link is links.RSIMMA (a #/screens/RSIMMA/ url), never links.chart (that is the plain Chart lab). The person is usually looking at a chart already (CONTEXT: page, symbol, view, tf): when they ask to change it (chart type, period, or another screen of the same instrument), call chart_link for that same instrument and give ONLY that one link; the dashboard applies it to the open chart. When the person asks to see or open a chart or a screen, call chart_link and give its url. Never write a dashboard URL yourself; use only urls the tool returned.`,
@@ -70,7 +73,8 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       limit: { type: "integer", minimum: 1, maximum: 100 },
       columns: { type: "array", items: { type: "string" } },
       symbols: { type: "array", items: { type: "string" } }, watchlist: { type: "string" }, question: { type: "string" },
-      period: { type: "string", enum: ["daily", "weekly"] },
+      period: { type: "string", enum: ["daily", "weekly", "year", "quarter"] },
+      statement: { type: "string", enum: ["income", "balance", "cash"] },
       portfolio: { type: "string" }, attachment: { type: "string" }, date: { type: "string" }, apply: { type: "boolean" },
       rows: { type: "array", items: { type: "object", properties: { date: { type: "string" }, type: { type: "string" }, symbol: { type: "string" }, isin: { type: "string" }, exchange: { type: "string" }, qty: { type: "number" }, price: { type: "number" }, fees: { type: "number" } } } },
       region: { type: "string" }, segment: { type: "string" }, lang: { type: "string" }, live_only: { type: "boolean" }, hours: { type: "integer", minimum: 1, maximum: 720 },
@@ -111,6 +115,9 @@ LINKS: stock and every screen row come back with links = {chart, stock, RSIMMA, 
       }
       case "news_channel": return client.call("GET", `/api/newstv/channel?key=${enc(a.ref || a.query || "")}`);
       case "cap_gaps": return client.call("GET", `/api/cap-gaps?country=${enc(a.country || (a.scope && a.scope.country) || "India")}&q=${enc(a.query || a.ref || "")}`);
+      case "financials": return client.call("GET", `/api/statement?ref=${enc(a.ref || a.query || "")}&kind=${enc(a.statement || "income")}&period=${enc(a.period === "quarter" ? "quarter" : "year")}&n=${a.limit || 5}`);
+      case "compare_many": return client.call("GET", `/api/compare-many?refs=${enc((a.symbols || [a.a, a.b].filter(Boolean)).join(","))}`);
+      case "ask_filings": return client.call("POST", "/api/ask-filings", { body: { ref: a.ref || a.query, question: a.question }, timeoutMs: 90_000 });
       case "brief": return client.call("GET", `/api/brief?period=${enc(a.period || "daily")}`);
       case "import_portfolio":
       case "import_watchlist": {
